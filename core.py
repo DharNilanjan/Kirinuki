@@ -62,7 +62,20 @@ def smart_fill(rgb, mask, stroke, radius, add):
     out[box] = m | (keep & change) | p if add else m & ~((keep & change) | p)
     return out
 
-def export(frames, masks, fps, target, sequence, progress=lambda i, n: None, hole=False):
+def refine(mask, detail, before=None):
+    """0-255 alpha: tracked mask inside, detector's soft edge in a band around it, hand edits kept."""
+    import cv2
+    m = mask.astype(np.uint8)
+    r = max(3, m.shape[1] // 100)  # shortcut: strands further than this from the mask are missed
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    band = cv2.dilate(m, k).astype(bool) & ~cv2.erode(m, k).astype(bool)
+    out = np.where(band, detail, m * 255).astype(np.uint8)
+    if before is not None:
+        out[mask & ~before] = 255
+        out[before & ~mask] = 0
+    return out
+
+def export(frames, masks, fps, target, sequence, progress=lambda i, n: None, hole=False, soft=None):
     """sequence: target is a new or empty folder; otherwise a .mov file. Missing masks are transparent."""
     target = Path(target)
     if sequence and target.exists() and any(target.iterdir()):
@@ -73,8 +86,9 @@ def export(frames, masks, fps, target, sequence, progress=lambda i, n: None, hol
             rgb = np.asarray(Image.open(f).convert("RGB"))
             a = unpack(masks[i]) if i in masks else np.zeros(rgb.shape[:2], bool)
             assert a.shape == rgb.shape[:2], "Mask size does not match the video"
-            if hole: a = ~a
-            Image.fromarray(np.dstack([rgb, a.astype(np.uint8) * 255])).save(seq / f"{i:05d}.png")
+            a = soft(i, a) if soft and i in masks else a.astype(np.uint8) * 255
+            if hole: a = 255 - a
+            Image.fromarray(np.dstack([rgb, a])).save(seq / f"{i:05d}.png")
             progress(i + 1, len(frames))
         if sequence:
             if target.exists(): target.rmdir()
@@ -101,6 +115,9 @@ if __name__ == "__main__":
     have = np.zeros((100, 100), bool); have[40:60, 10:50] = True
     got = smart_fill(art, have, [(55, 50), (65, 50)], 3, True)
     assert got[40:60, 10:75].mean() > 0.9 and got[:35].sum() == 0
+    sq = np.zeros((300, 300), bool); sq[100:200, 100:200] = True
+    soft = refine(sq, np.full(sq.shape, 128, np.uint8))
+    assert soft[150, 150] == 255 and soft[150, 200] == 128 and soft[10, 10] == 0
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         ffmpeg("-f", "lavfi", "-i", "testsrc=size=64x48:rate=24:duration=1", "-pix_fmt", "yuv420p", t / "a.mp4")

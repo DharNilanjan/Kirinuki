@@ -107,7 +107,9 @@ class App(QWidget):
         more = self.buttons["Add another part"] = QPushButton("Add another part")
         more.clicked.connect(self.add_part)
         self.smart = QCheckBox("Smart brush (fills the shape you paint over)"); self.smart.setChecked(True)
-        for w in (self.smart, self.part, self.hole, more, self.collect): layout.addWidget(w)
+        self.fine = QCheckBox("Refine hair edges (whole characters only)")
+        self.fine.toggled.connect(self.refine_all)
+        for w in (self.fine, self.smart, self.part, self.hole, more, self.collect): layout.addWidget(w)
         QShortcut(QKeySequence.Redo, self, self.redo)
         for key, f in ((QKeySequence.ZoomIn, 1.5), (QKeySequence.ZoomOut, 1 / 1.5), (QKeySequence("Ctrl+0"), 0)):
             QShortcut(key, self, lambda f=f: self.canvas.zoom_at(f, self.canvas.rect().center()))
@@ -143,7 +145,7 @@ class App(QWidget):
 
     # import
     def new(self):
-        self.timer.stop()
+        self.timer.stop(); self.fine.setChecked(False)
         if self.tmp: self.tmp.cleanup()
         self.tmp, self.frames, self.masks, self.kept = None, [], {}, {}
         self.canvas.clear(); self.canvas.size_px = None; self.canvas.fit()
@@ -264,7 +266,7 @@ class App(QWidget):
         seeds = {self.seed: self.masks[self.seed]}
         def done(out):
             self.masks, self.history, self.redos, self.before, self.fixed = out, [], [], {}, set()
-            self.stage("review")
+            self.fine.setChecked(False); self.stage("review")
             self.info.setText("Review it. Left-drag adds, right-drag erases, pinch to zoom."
                               + (" Only the selected shot was cut; other shots are transparent." if len(self.cuts) > 2 else ""))
             self.draw()
@@ -321,12 +323,18 @@ class App(QWidget):
         i = self.slider.value(); img = self.rgb(i); mode = self.view.currentText()
         parts = [unpack(d[i]) for d in (self.kept, self.masks) if i in d]
         m = np.logical_or.reduce(parts) if parts else None
+        alpha = None
+        if m is not None and self.fine.isChecked() and self.state_name == "review":
+            alpha = self.soft(i, m); m = alpha > 127
         if mode == "Cutout" and self.hole.isChecked():
+            alpha = None if alpha is None else 255 - alpha
             m = ~m if m is not None else np.ones(img.shape[:2], bool)
         if mode == "Cutout":
             y, x = np.indices(img.shape[:2])
             bg = np.where(((x // 16 + y // 16) % 2)[..., None], 90, 140).astype(np.uint8)
-            img = np.where(m[..., None], img, bg) if m is not None else np.repeat(bg, 3, 2)
+            k = m[..., None].astype(np.float32) if m is not None else 0.0
+            if alpha is not None: k = alpha[..., None] / 255
+            img = (img * k + bg * (1 - k)).astype(np.uint8)
         elif mode == "Mask overlay":
             if m is not None: img[m] = img[m] // 2 + np.array([0, 127, 60], np.uint8)
             elif not self.part.isChecked() and self.state_name == "select" and self.regions and self.regions[0] == i:
@@ -351,6 +359,30 @@ class App(QWidget):
         self.kept = self.combined(); self.part.setChecked(True); self.back()
         self.info.setText("Part kept. Click the next one, then confirm.")
 
+    # edge refinement
+    def refine_all(self, on):
+        if not on: return self.draw()
+        if self.state_name != "review" or self.part.isChecked() or self.kept:
+            self.info.setText("Cut out a whole character first, then tick Refine.")
+            return self.fine.setChecked(False)
+        folder = self.work / "det"; folder.mkdir(exist_ok=True)
+        todo = [i for i in self.masks if not (folder / f"{i}.png").exists()]
+        def work(tick):
+            from rembg import remove
+            for n, i in enumerate(todo):
+                alpha = remove(Image.fromarray(self.rgb(i)), session=self.detector, only_mask=True)
+                alpha.save(folder / f"{i}.png"); tick(n + 1, len(todo))
+        def done(_):
+            self.stage("review"); self.draw(); self.info.setText("Edges refined. Compare in the Cutout view.")
+        def failed():
+            self.fine.setChecked(False); self.stage("review")
+        self.run(work, done, failed, "Refining edges")
+    def soft(self, i, m):
+        f = self.work / "det" / f"{i}.png"
+        if not f.exists(): return m.astype(np.uint8) * 255
+        old = unpack(self.before[i]) if i in self.before else None
+        return core.refine(m, np.array(Image.open(f)), old)
+
     # export and feedback
     def export(self, sequence):
         if sequence:
@@ -368,8 +400,9 @@ class App(QWidget):
                 if out.exists(): return QMessageBox.warning(self, "File exists", f"{out.name} already exists.")
         collect = self.collect.isChecked()
         masks, hole = self.combined(), self.hole.isChecked()
+        soft = self.soft if self.fine.isChecked() and not self.kept else None
         def work(tick):
-            core.export(self.frames, masks, self.fps, out, sequence, tick, hole)
+            core.export(self.frames, masks, self.fps, out, sequence, tick, hole, soft)
             if collect: core.save_feedback(self.frames, self.before, self.masks, self.points)
         def done(_):
             self.stage("review"); self.info.setText(f"Exported to {out}. Choose New project for the next clip.")
