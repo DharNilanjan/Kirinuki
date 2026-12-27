@@ -1,0 +1,10 @@
+torch
+torchvision
+sam2
+rembg[cpu]
+PySide6>=6.8
+numpy
+pillow
+scipy
+huggingface_hub
+opencv-python-headless
