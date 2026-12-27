@@ -50,7 +50,7 @@ class Canvas(QLabel):
         old, self.zoom = self.zoom, min(max(self.zoom * factor, 1.0), 16.0)
         k = old / self.zoom
         self.center = px + (0.5 - fx) * cw * k, py + (0.5 - fy) * ch * k
-        self.app.draw()
+        self.show_rgb(self.app.picture)
     def event(self, e):
         if e.type() == QEvent.NativeGesture and e.gestureType() == Qt.ZoomNativeGesture:
             self.zoom_at(1 + e.value(), e.position()); return True
@@ -61,7 +61,7 @@ class Canvas(QLabel):
         if e.modifiers() & Qt.ControlModifier:  # Cmd on macOS
             return self.zoom_at(1.0015 ** d.y(), e.position())
         self.center = self.center[0] - d.x() / self.zoom, self.center[1] - d.y() / self.zoom
-        self.app.draw()
+        self.show_rgb(self.app.picture)
     def mouse(self, e, press):
         if not self.size_px or self.pixmap().isNull(): return
         fx, fy = self.locate(e.position())
@@ -102,7 +102,7 @@ class App(QWidget):
             if n == 1: row.addWidget(self.view); row.addWidget(self.size)
         self.part = QCheckBox("Select a part (eye, hand...) instead of a whole character")
         self.hole = QCheckBox("Remove the selection and keep everything else (makes a hole)")
-        self.part.toggled.connect(lambda _: self.state_name == "select" and self.back())
+        self.part.toggled.connect(lambda _: self.state_name in ("select", "review") and self.back())
         self.hole.toggled.connect(self.draw)
         more = self.buttons["Add another part"] = QPushButton("Add another part")
         more.clicked.connect(self.add_part)
@@ -170,7 +170,10 @@ class App(QWidget):
         self.run(work, done, self.new, "Reading video...")
 
     # selection
-    def rgb(self, i): return np.array(Image.open(self.frames[i]).convert("RGB"))
+    def rgb(self, i):
+        if getattr(self, "cached", (None,))[0] != self.frames[i]:
+            self.cached = self.frames[i], np.array(Image.open(self.frames[i]).convert("RGB"))
+        return self.cached[1].copy()
     def back(self):
         self.timer.stop(); self.masks, self.points, self.regions, self.seed = {}, [], None, None
         self.history, self.redos, self.before, self.fixed, self.stroke = [], [], {}, set(), None
@@ -182,7 +185,8 @@ class App(QWidget):
             import torch
             from rembg import new_session
             from sam2.sam2_video_predictor import SAM2VideoPredictor
-            device = "mps" if torch.backends.mps.is_available() else "cpu"
+            device = "mps" if torch.backends.mps.is_available() and not os.environ.get("AMV_CPU") else "cpu"
+            print("SAM 2 running on", device)
             self.detector = new_session("isnet-anime")
             self.predictor = SAM2VideoPredictor.from_pretrained(core.MODEL, device=device)
     def detect(self):
@@ -213,7 +217,7 @@ class App(QWidget):
             d.mkdir()
             for n in range(start, end): os.symlink(self.work / "jpg" / f"{n:05d}.jpg", d / f"{n-start:05d}.jpg")
         if getattr(self, "loaded", None) != d:
-            self.sam = self.predictor.init_state(str(d), offload_video_to_cpu=True, offload_state_to_cpu=True)
+            self.sam = self.predictor.init_state(str(d), offload_video_to_cpu=True, offload_state_to_cpu=False)
             self.loaded, self.start = d, start
 
     def click(self, x, y, positive, press):
@@ -315,8 +319,8 @@ class App(QWidget):
     def draw(self):
         if not self.frames: return
         i = self.slider.value(); img = self.rgb(i); mode = self.view.currentText()
-        m = self.combined().get(i)
-        m = unpack(m) if m else None
+        parts = [unpack(d[i]) for d in (self.kept, self.masks) if i in d]
+        m = np.logical_or.reduce(parts) if parts else None
         if mode == "Cutout" and self.hole.isChecked():
             m = ~m if m is not None else np.ones(img.shape[:2], bool)
         if mode == "Cutout":
@@ -332,6 +336,7 @@ class App(QWidget):
         if self.stroke:
             cv2.polylines(img, [np.array(self.stroke, np.int32)], False,
                           (255, 230, 0) if self.adding else (255, 40, 40), 2 * self.radius())
+        self.picture = img
         self.canvas.show_rgb(img)
 
     # parts
