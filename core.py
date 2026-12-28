@@ -75,6 +75,32 @@ def refine(mask, detail, before=None):
         out[before & ~mask] = 0
     return out
 
+def render(rgb, own, fill, color):
+    """RGBA layer: the panel's own pixels, plus filled hidden area (flat color, or blended if None)."""
+    import cv2
+    out, hidden = rgb.copy(), fill & ~own
+    if hidden.any():
+        if color:
+            out[hidden] = color
+        else:  # shortcut: classic inpainting smears lines and screentone; add a model if that matters
+            ys, xs = np.nonzero(hidden)
+            box = np.s_[max(ys.min()-20, 0):ys.max()+21, max(xs.min()-20, 0):xs.max()+21]
+            blend = cv2.inpaint(np.ascontiguousarray(rgb[box]), (~own[box]).astype(np.uint8), 3, cv2.INPAINT_TELEA)
+            out[box][hidden[box]] = blend[hidden[box]]
+    return np.dstack([out, (own | fill).astype(np.uint8) * 255])
+
+def save_psd(layers, size, target):
+    """layers: (name, rgba) listed front to back."""
+    from psd_tools import PSDImage
+    psd = PSDImage.new("RGBA", size)
+    for name, rgba in reversed(layers):
+        ys, xs = np.nonzero(rgba[..., 3])
+        if len(ys):
+            top, left = int(ys.min()), int(xs.min())
+            crop = Image.fromarray(rgba[top:ys.max()+1, left:xs.max()+1])
+            psd.append(psd.create_pixel_layer(crop, name=name, top=top, left=left))
+    psd.save(target)
+
 def export(frames, masks, fps, target, sequence, progress=lambda i, n: None, hole=False, soft=None):
     """sequence: target is a new or empty folder; otherwise a .mov file. Missing masks are transparent."""
     target = Path(target)
@@ -118,6 +144,16 @@ if __name__ == "__main__":
     sq = np.zeros((300, 300), bool); sq[100:200, 100:200] = True
     soft = refine(sq, np.full(sq.shape, 128, np.uint8))
     assert soft[150, 150] == 255 and soft[150, 200] == 128 and soft[10, 10] == 0
+    with tempfile.TemporaryDirectory() as t:
+        from psd_tools import PSDImage
+        own = np.zeros((40, 40), bool); own[10:30, 10:20] = True
+        fill = np.zeros_like(own); fill[10:30, 15:25] = True
+        layer = render(np.full((40, 40, 3), 90, np.uint8), own, fill, (255, 0, 0))
+        assert layer[15, 12, 0] == 90 and layer[15, 22, 0] == 255 and layer[0, 0, 3] == 0
+        assert render(layer[..., :3], own, fill, None)[15, 22, 3] == 255
+        save_psd([("front", layer), ("body", layer)], (40, 40), Path(t) / "a.psd")
+        got = list(PSDImage.open(Path(t) / "a.psd"))
+        assert [l.name for l in got] == ["body", "front"] and got[0].bbox == (10, 10, 25, 30)
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         ffmpeg("-f", "lavfi", "-i", "testsrc=size=64x48:rate=24:duration=1", "-pix_fmt", "yuv420p", t / "a.mp4")

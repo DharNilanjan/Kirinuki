@@ -67,7 +67,8 @@ class Canvas(QLabel):
         fx, fy = self.locate(e.position())
         if 0 <= fx < 1 and 0 <= fy < 1:
             x, y = int(self.off[0] + fx * self.size_px[0]), int(self.off[1] + fy * self.size_px[1])
-            self.app.click(x, y, not (e.buttons() & Qt.RightButton), press)
+            erase = bool(e.buttons() & Qt.RightButton or e.modifiers() & Qt.AltModifier)  # Alt is Option on macOS
+            self.app.click(x, y, not erase or bool(e.modifiers() & Qt.ShiftModifier), press)
     def mousePressEvent(self, e): self.mouse(e, True)
     def mouseMoveEvent(self, e):
         if e.buttons(): self.mouse(e, False)
