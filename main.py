@@ -6,7 +6,7 @@ from manga import Manga
 
 class Main(QStackedWidget):
     def __init__(self):
-        super().__init__(); self.setWindowTitle("AMV Cutout"); self.screens = {}
+        super().__init__(); self.setWindowTitle("Kirinuki"); self.screens = {}
         menu = QWidget(); box = QVBoxLayout(menu); box.addStretch()
         for text, cls in [("AMV scene masking\nImport a video clip, get a transparent cutout", App),
                           ("Manga animation\nImport a panel, get a layered PSD", Manga)]:

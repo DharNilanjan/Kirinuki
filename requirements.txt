@@ -8,3 +8,4 @@ pillow
 scipy
 huggingface_hub
 opencv-python-headless
+psd-tools

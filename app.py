@@ -76,7 +76,7 @@ class Canvas(QLabel):
 
 class App(QWidget):
     def __init__(self):
-        super().__init__(); self.setWindowTitle("AMV Cutout"); self.setAcceptDrops(True)
+        super().__init__(); self.setWindowTitle("Kirinuki"); self.setAcceptDrops(True)
         self.predictor = self.detector = self.tmp = self.job = self.stroke = None
         self.frames, self.history, self.redos = [], [], []
         self.canvas, self.info, self.bar = Canvas(self), QLabel("Import a clip to start."), QProgressBar()
