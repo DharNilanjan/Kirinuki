@@ -75,18 +75,31 @@ def refine(mask, detail, before=None):
         out[before & ~mask] = 0
     return out
 
-def render(rgb, own, fill, color):
-    """RGBA layer: the panel's own pixels, plus filled hidden area (flat color, or blended if None)."""
+def paint(rgb, own, area, color=None):
+    """Colors for `area`: flat, or blended from the layer's own pixels (ink edge excluded)."""
     import cv2
-    out, hidden = rgb.copy(), fill & ~own
-    if hidden.any():
-        if color:
-            out[hidden] = color
-        else:  # shortcut: classic inpainting smears lines and screentone; add a model if that matters
-            ys, xs = np.nonzero(hidden)
-            box = np.s_[max(ys.min()-20, 0):ys.max()+21, max(xs.min()-20, 0):xs.max()+21]
-            blend = cv2.inpaint(np.ascontiguousarray(rgb[box]), (~own[box]).astype(np.uint8), 3, cv2.INPAINT_TELEA)
-            out[box][hidden[box]] = blend[hidden[box]]
+    out = np.zeros_like(rgb)
+    if color:
+        out[area] = color
+    elif area.any():
+        ys, xs = np.nonzero(area)
+        box = np.s_[max(ys.min()-40, 0):ys.max()+41, max(xs.min()-40, 0):xs.max()+41]
+        inner = cv2.erode(own[box].astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
+        if not inner.any(): inner = own[box]
+        out[box] = cv2.inpaint(np.ascontiguousarray(rgb[box]), (~inner).astype(np.uint8), 3, cv2.INPAINT_TELEA)
+    return out
+
+def wand(rgb, x, y):
+    """The connected area inside ink lines: all light (or all dark) pixels joined to the click."""
+    import cv2
+    light = rgb.mean(axis=2) > 90
+    same = (light == light[y, x]).astype(np.uint8)
+    labels = cv2.connectedComponents(same, connectivity=4)[1]
+    return cv2.dilate((labels == labels[y, x]).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+
+def render(rgb, own, fill, painted):
+    hidden = fill & ~own
+    out = np.where(hidden[..., None], painted, rgb)
     return np.dstack([out, (own | fill).astype(np.uint8) * 255])
 
 def save_psd(layers, size, target):
@@ -148,9 +161,12 @@ if __name__ == "__main__":
         from psd_tools import PSDImage
         own = np.zeros((40, 40), bool); own[10:30, 10:20] = True
         fill = np.zeros_like(own); fill[10:30, 15:25] = True
-        layer = render(np.full((40, 40, 3), 90, np.uint8), own, fill, (255, 0, 0))
+        art = np.full((40, 40, 3), 90, np.uint8)
+        layer = render(art, own, fill, paint(art, own, fill, (255, 0, 0)))
         assert layer[15, 12, 0] == 90 and layer[15, 22, 0] == 255 and layer[0, 0, 3] == 0
-        assert render(layer[..., :3], own, fill, None)[15, 22, 3] == 255
+        assert abs(int(paint(art, own, fill)[15, 22, 0]) - 90) < 6
+        art[:] = 200; art[:, 20] = 0
+        assert wand(art, 5, 5)[5, 5] and not wand(art, 5, 5)[5, 30]
         save_psd([("front", layer), ("body", layer)], (40, 40), Path(t) / "a.psd")
         got = list(PSDImage.open(Path(t) / "a.psd"))
         assert [l.name for l in got] == ["body", "front"] and got[0].bbox == (10, 10, 25, 30)

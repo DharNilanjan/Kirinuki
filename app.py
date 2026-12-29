@@ -159,8 +159,12 @@ class App(QWidget):
         if e.mimeData().hasUrls(): e.acceptProposedAction()
     def dropEvent(self, e):
         if self.state_name != "busy": self.open(e.mimeData().urls()[0].toLocalFile())
-    def open(self, path):
+    def open(self, path, after=None):
         self.new(); self.tmp = tempfile.TemporaryDirectory(); self.work = Path(self.tmp.name)
+        try:  # keep our own copy so a project can be saved even if the original moves
+            path = shutil.copy(path, self.work / ("source" + Path(path).suffix.lower()))
+        except OSError as err:
+            return QMessageBox.critical(self, "Could not open clip", str(err))
         def work(tick):
             frames, fps, sec = core.load(path, self.work)
             return frames, fps, sec, core.cuts(frames)
@@ -169,7 +173,7 @@ class App(QWidget):
             w, h = Image.open(self.frames[0]).size
             a, b = map(int, self.fps.split("/"))
             self.meta = f"{w}x{h}, {a/b:.3f} fps, {sec:.1f} s, {len(self.cuts)-1} shot(s)"
-            self.slider.setRange(0, len(self.frames) - 1); self.slider.setValue(0); self.back(); self.detect()
+            self.slider.setRange(0, len(self.frames) - 1); self.slider.setValue(0); self.back(); after() if after else self.detect()
         self.run(work, done, self.new, "Reading video...")
 
     # selection
