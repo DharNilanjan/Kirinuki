@@ -21,19 +21,6 @@ AI-assisted cutouts for anime music video editors and manga animators. Kirinuki 
 bash run.command
 ```
 
-`run.command` creates a virtual environment, installs the libraries, runs the self-check and opens the app.
-
-<<<<<<< HEAD
-<details>
-<summary><b>Run from VS Code instead</b></summary>
-=======
-In VS Code, run these in the terminal and pick `./venv/bin/python` as the interpreter:
->>>>>>> 3ee3a43 (Add manga editing tools, project saving and new README)
-
-```bash
-python3.11 -m venv venv
-./venv/bin/python -m pip install -r requirements.txt
-./venv/bin/python main.py
 ```
 
 Then select `./venv/bin/python` as the interpreter.
