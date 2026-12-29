@@ -13,19 +13,6 @@ AI-assisted cutouts for anime music video editors and manga animators. Kirinuki 
 > [!IMPORTANT]
 > Requires an Apple silicon Mac, [Homebrew](https://brew.sh) and an internet connection for the first run.
 
-```bash
-
-
-```
->>>>>>> 3ee3a43 (Add manga editing tools, project saving and new README)
-bash run.command
-```
-
-```
-
-Then select `./venv/bin/python` as the interpreter.
-
-</details>
 
 ## AMV scene masking
 
